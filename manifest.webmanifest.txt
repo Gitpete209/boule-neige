@@ -1,0 +1,9 @@
+{
+  "name": "Boule à neige scellée",
+  "short_name": "Neige",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0b1630",
+  "theme_color": "#0b1630",
+  "icons": [{"src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}]
+}

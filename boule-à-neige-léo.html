@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Boule à neige scellée</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0b1630">
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#0b1630;color:#fff;font:16px system-ui,sans-serif;display:grid;place-items:center}
+.v{display:none;width:min(92vw,420px);padding:20px}.v.on{display:block}
+h1{font-size:1.4rem;margin:0 0 14px}
+input,textarea{width:100%;margin:6px 0;padding:12px;border-radius:10px;border:1px solid #38558f;background:#13224a;color:#fff;font:inherit}
+button{padding:12px 16px;margin:6px 6px 0 0;border:0;border-radius:10px;background:#d6283b;color:#fff;font:inherit;font-weight:600}
+button.s{background:#2a4a8a}
+small,#err{color:#9db3e0}#err{color:#ff8a8a}
+#globe{position:fixed;inset:0;width:100%;max-width:none;padding:0}
+#cv{position:absolute;inset:0;touch-action:none}
+#msg{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);width:min(66vw,300px);text-align:center;font:600 1.25rem/1.4 Georgia,serif;text-shadow:0 2px 8px #000;pointer-events:none;white-space:pre-wrap;animation:f 3s ease both}
+@keyframes f{from{opacity:0;filter:blur(8px)}}
+#bar{position:absolute;bottom:14px;width:100%;text-align:center}
+</style></head><body>
+
+<section class="v" id="create">
+  <h1>🎁 Sceller un cadeau</h1>
+  <textarea id="m" rows="4" maxlength="400" placeholder="Ton message secret…"></textarea>
+  <input id="h" placeholder="Énigme (ex : Le nom de notre chat ?)">
+  <input id="p" placeholder="Réponse secrète">
+  <button id="seal">🔒 Sceller</button>
+  <div id="out" style="display:none">
+    <input id="lnk" readonly>
+    <button id="sh">📤 Partager</button><button class="s" id="cp">Copier</button>
+  </div>
+  <p><small>Chiffré sur ton téléphone. Rien n'est envoyé nulle part.</small></p>
+</section>
+
+<section class="v" id="open">
+  <h1>🎁 Un cadeau t'attend</h1>
+  <p id="hint"></p>
+  <input id="a" placeholder="Ta réponse…" autocomplete="off">
+  <button id="go">🔓 Ouvrir</button>
+  <p id="err"></p>
+</section>
+
+<section class="v" id="globe">
+  <canvas id="cv"></canvas><div id="msg"></div>
+  <div id="bar"><button class="s" id="mu">🎵 Musique</button><button class="s" onclick="location.href=location.pathname">✍️ Créer le mien</button></div>
+</section>
+
+<script>
+const $=s=>document.querySelector(s),enc=new TextEncoder(),dec=new TextDecoder();
+const b64=u=>btoa(String.fromCharCode(...u)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const unb64=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+const show=id=>{document.querySelectorAll('.v').forEach(e=>e.classList.toggle('on',e.id==id))};
+
+async function key(pw,salt){
+  const m=await crypto.subtle.importKey('raw',enc.encode(norm(pw)),'PBKDF2',false,['deriveKey']);
+  return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:150000,hash:'SHA-256'},m,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+}
+
+$('#seal').onclick=async()=>{
+  if(!$('#m').value||!$('#p').value)return alert('Message et réponse requis');
+  const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
+  const ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},await key($('#p').value,salt),enc.encode($('#m').value)));
+  const tok=b64(enc.encode(JSON.stringify({h:$('#h').value,s:b64(salt),i:b64(iv),c:b64(ct)})));
+  $('#lnk').value=location.href.split('#')[0]+'#'+tok;$('#out').style.display='block';
+};
+$('#cp').onclick=()=>navigator.clipboard.writeText($('#lnk').value);
+$('#sh').onclick=()=>navigator.share?navigator.share({title:'🎁 Un cadeau t\'attend',text:'Résous mon énigme pour l\'ouvrir…',url:$('#lnk').value}):$('#cp').click();
+
+$('#go').onclick=async()=>{
+  try{
+    const d=JSON.parse(dec.decode(unb64(location.hash.slice(1))));
+    const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(d.i)},await key($('#a').value,unb64(d.s)),unb64(d.c));
+    globe(dec.decode(pt));
+  }catch{$('#err').textContent='Raté… le Père Noël secoue la tête 🎅'}
+};
+
+function route(){
+  if(location.hash.length>1){
+    try{$('#hint').textContent='🧩 '+(JSON.parse(dec.decode(unb64(location.hash.slice(1)))).h||'Donne la réponse secrète');show('open')}
+    catch{show('create')}
+  }else show('create');
+}
+addEventListener('hashchange',route);route();
+
+/* ---------- Boule à neige ---------- */
+function globe(msg){
+  show('globe');$('#msg').textContent=msg;
+  const c=$('#cv'),x=c.getContext('2d');let W,H,R,cx,cy;
+  const rs=()=>{W=c.width=innerWidth;H=c.height=innerHeight;R=Math.min(W,H*.8)*.43;cx=W/2;cy=H*.46};rs();addEventListener('resize',rs);
+  const F=Array.from({length:260},()=>({x:cx+(Math.random()-.5)*R,y:cy+(Math.random()-.5)*R,vx:0,vy:0,r:1+Math.random()*2.5}));
+  let gx=0,last=0;
+  const stir=p=>F.forEach(f=>{f.vx+=(Math.random()-.5)*p;f.vy-=Math.random()*p});
+  addEventListener('deviceorientation',e=>{if(e.gamma!=null)gx=Math.max(-1,Math.min(1,e.gamma/50))});
+  addEventListener('devicemotion',e=>{
+    const a=e.accelerationIncludingGravity;if(!a)return;
+    const m=Math.hypot(a.x,a.y,a.z);
+    if(Math.abs(m-last)>12){stir(9);navigator.vibrate&&navigator.vibrate(30)}last=m;
+  });
+  c.addEventListener('pointerdown',()=>stir(6));
+  c.addEventListener('pointermove',e=>{if(e.buttons||e.pointerType=='touch')stir(1.5)});
+  (function loop(){
+    x.clearRect(0,0,W,H);
+    x.fillStyle='#5a3a22';x.beginPath();x.roundRect(cx-R*.8,cy+R*.88,R*1.6,R*.3,14);x.fill();
+    const g=x.createRadialGradient(cx-R*.3,cy-R*.3,R*.1,cx,cy,R);
+    g.addColorStop(0,'#2d4a80');g.addColorStop(1,'#0b1630');
+    x.fillStyle=g;x.beginPath();x.arc(cx,cy,R,0,7);x.fill();
+    x.fillStyle='#fff';
+    for(const f of F){
+      f.vx=f.vx*.97+gx*.06+(Math.random()-.5)*.04;f.vy=f.vy*.97+.05;
+      f.x+=f.vx;f.y+=f.vy;
+      const dx=f.x-cx,dy=f.y-cy,d=Math.hypot(dx,dy),l=R-f.r;
+      if(d>l){f.x=cx+dx/d*l;f.y=cy+dy/d*l;f.vx*=.4;f.vy*=.4}
+      x.globalAlpha=.6+f.r/7;x.beginPath();x.arc(f.x,f.y,f.r,0,7);x.fill();
+    }
+    x.globalAlpha=1;x.strokeStyle='rgba(255,255,255,.35)';x.lineWidth=3;
+    x.beginPath();x.arc(cx,cy,R,0,7);x.stroke();
+    requestAnimationFrame(loop);
+  })();
+}
+
+/* ---------- Boîte à musique (Jingle Bells) ---------- */
+let ac,on=false,tm;
+const S=[[64,1],[64,1],[64,2],[64,1],[64,1],[64,2],[64,1],[67,1],[60,1.5],[62,.5],[64,4],
+[65,1],[65,1],[65,1.5],[65,.5],[65,1],[64,1],[64,1],[64,.5],[64,.5],[64,1],[62,1],[62,1],[64,1],[62,2],[67,2]];
+function play(){
+  const B=.26;let t=ac.currentTime+.1;
+  for(const [m,b] of S){
+    const o=ac.createOscillator(),g=ac.createGain();
+    o.type='triangle';o.frequency.value=440*2**((m+12-69)/12);
+    g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.25,t+.01);
+    g.gain.exponentialRampToValueAtTime(.0001,t+b*B*1.8);
+    o.connect(g).connect(ac.destination);o.start(t);o.stop(t+b*B*2);t+=b*B;
+  }
+  tm=setTimeout(()=>on&&play(),(t-ac.currentTime+.8)*1000);
+}
+$('#mu').onclick=()=>{
+  ac=ac||new AudioContext();on=!on;
+  if(on)play();else clearTimeout(tm);
+  $('#mu').textContent=on?'🔇 Couper':'🎵 Musique';
+};
+
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
