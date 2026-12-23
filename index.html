@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="fr"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Boule à neige scellée</title>
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#0b1630">
@@ -15,9 +15,14 @@ button.s{background:#2a4a8a}
 small,#err{color:#9db3e0}#err{color:#ff8a8a}
 #globe{position:fixed;inset:0;width:100%;max-width:none;padding:0}
 #cv{position:absolute;inset:0;touch-action:none}
-#msg{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);width:min(66vw,300px);text-align:center;font:600 1.25rem/1.4 Georgia,serif;text-shadow:0 2px 8px #000;pointer-events:none;white-space:pre-wrap;animation:f 3s ease both}
+#msg{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);width:min(66vw,300px);
+  text-align:center;font:600 1.25rem/1.4 Georgia,serif;color:#fff;white-space:pre-wrap;pointer-events:none;
+  padding:12px 16px;border-radius:18px;background:rgba(5,12,28,.12);
+  -webkit-backdrop-filter:blur(1px);backdrop-filter:blur(1px);
+  text-shadow:0 1px 2px rgba(0,0,0,.95),0 2px 12px rgba(0,0,0,.85);
+  animation:f 3s ease both}
 @keyframes f{from{opacity:0;filter:blur(8px)}}
-#bar{position:absolute;bottom:14px;width:100%;text-align:center}
+#bar{position:absolute;bottom:14px;width:100%;text-align:center;padding-bottom:env(safe-area-inset-bottom)}
 </style></head><body>
 
 <section class="v" id="create">
@@ -85,27 +90,205 @@ function route(){
 addEventListener('hashchange',route);route();
 
 /* ---------- Boule à neige ---------- */
+/* ▼▼ VOTRE PHOTO : 'allo.jpg' (fichier à côté de cette page) ou "data:image/jpeg;base64,...."
+   Laissez vide pour garder le fond générique (nuit étoilée, aurores, montagnes).  ▼▼ */
+const BG_SRC='grinch.jpg';
+/* ▲▲ ----------------------------------------------------------------------------- ▲▲ */
+
+/* socle : géométrie (fractions du rayon) */
+const K=0.60;   /* demi-largeur du contact boule/socle        */
+const WB=0.92;  /* demi-largeur du pied                         */
+const YB=1.13;  /* hauteur du pied, sous le centre de la boule  */
+
+/* fond générique : aurores, étoiles, lune, montagnes, congères */
+function drawSky(g,R){
+  const D=R*2;
+  let s=20251225;const rnd=()=>{s=(s*1664525+1013904223)>>>0;return s/4294967296};
+
+  const glows=[[.30,.26,.62,'rgba(72,220,190,',.42],
+               [.72,.36,.56,'rgba(120,110,255,',.40],
+               [.50,.16,.52,'rgba(90,205,255,',.30]];
+  for(const [px,py,pr,col,a] of glows){
+    const gr=g.createRadialGradient(px*D,py*D,0,px*D,py*D,pr*D);
+    gr.addColorStop(0,col+a+')');
+    gr.addColorStop(.55,col+(a*.35)+')');
+    gr.addColorStop(1,col+'0)');
+    g.fillStyle=gr;g.fillRect(0,0,D,D);
+  }
+
+  for(let i=0;i<95;i++){
+    const sx=rnd()*D,sy=rnd()*D*.62,r=.5+rnd()*1.4;
+    g.fillStyle='rgba(255,255,255,'+(.2+rnd()*.65)+')';
+    g.beginPath();g.arc(sx,sy,r,0,Math.PI*2);g.fill();
+  }
+
+  const mx=D*.74,my=D*.2,mr=D*.1;
+  const mg=g.createRadialGradient(mx,my,mr*.5,mx,my,mr*3.4);
+  mg.addColorStop(0,'rgba(255,250,230,.45)');mg.addColorStop(1,'rgba(255,250,230,0)');
+  g.fillStyle=mg;g.beginPath();g.arc(mx,my,mr*3.4,0,Math.PI*2);g.fill();
+  g.fillStyle='#fdf6e3';g.beginPath();g.arc(mx,my,mr,0,Math.PI*2);g.fill();
+
+  const ridge=(pts,fill)=>{
+    g.beginPath();g.moveTo(0,D);
+    for(let i=0;i<pts.length;i+=2)g.lineTo(pts[i]*D,pts[i+1]*D);
+    g.lineTo(D,D);g.closePath();g.fillStyle=fill;g.fill();
+  };
+  ridge([0,.76,.14,.58,.30,.72,.46,.52,.62,.74,.78,.58,1,.78],'rgba(34,68,112,.85)');
+  ridge([0,.88,.12,.79,.28,.90,.44,.77,.60,.92,.78,.81,1,.92],'rgba(9,22,46,.95)');
+
+  g.fillStyle='rgba(226,238,255,.88)';
+  g.beginPath();g.moveTo(0,D);
+  g.bezierCurveTo(D*.25,D*.88,D*.36,D*.95,D*.52,D*.91);
+  g.bezierCurveTo(D*.70,D*.86,D*.86,D*.94,D,D*.89);
+  g.lineTo(D,D);g.closePath();g.fill();
+}
+
 function globe(msg){
   show('globe');$('#msg').textContent=msg;
-  const c=$('#cv'),x=c.getContext('2d');let W,H,R,cx,cy;
-  const rs=()=>{W=c.width=innerWidth;H=c.height=innerHeight;R=Math.min(W,H*.8)*.43;cx=W/2;cy=H*.46};rs();addEventListener('resize',rs);
-  const F=Array.from({length:260},()=>({x:cx+(Math.random()-.5)*R,y:cy+(Math.random()-.5)*R,vx:0,vy:0,r:1+Math.random()*2.5}));
-  let gx=0,last=0;
+  const c=$('#cv'),x=c.getContext('2d');
+  const bg=document.createElement('canvas'),bx=bg.getContext('2d');
+  let W=0,H=0,R=0,cx=0,cy=0,dpr=1,img=null,seeded=false,gx=0,last=0;
+
+  if(BG_SRC){const i=new Image();i.onload=()=>{img=i;buildBg()};i.src=BG_SRC}
+
+  const F=Array.from({length:260},()=>({x:0,y:0,vx:0,vy:0,r:1+Math.random()*2.5}));
+
+  function buildBg(){
+    if(!R)return;
+    const S=Math.ceil(R*2*dpr),D=R*2;
+    bg.width=S;bg.height=S;
+    const g=bx;
+    g.setTransform(dpr,0,0,dpr,0,0);
+    g.clearRect(0,0,D,D);
+    g.save();
+    g.beginPath();g.arc(R,R,R,0,Math.PI*2);g.clip();
+
+    const sky=g.createLinearGradient(0,0,0,D);
+    sky.addColorStop(0,'#08142e');sky.addColorStop(.5,'#143a63');sky.addColorStop(1,'#0b1630');
+    g.fillStyle=sky;g.fillRect(0,0,D,D);
+
+    if(img){                                  /* photo en fond de boule (remplissage) */
+      const ar=img.width/img.height;
+      let w=D,h=D;
+      if(ar>1){w=D*ar}else{h=D/ar}
+      g.drawImage(img,(D-w)/2,(D-h)/2,w,h);
+    }else{
+      drawSky(g,R);
+    }
+
+    /* voile sombre : garantit la lisibilité du message, photo ou non */
+    const sc=g.createRadialGradient(R,R*.92,R*.02,R,R,R*1.05);
+    sc.addColorStop(0,'rgba(3,9,22,.66)');
+    sc.addColorStop(.5,'rgba(3,9,22,.40)');
+    sc.addColorStop(1,'rgba(3,9,22,.60)');
+    g.fillStyle=sc;g.fillRect(0,0,D,D);
+
+    /* ombre interne du bas : donne du volume au verre */
+    const bs=g.createRadialGradient(R,R*1.05,R*.45,R,R*1.05,R*1.05);
+    bs.addColorStop(0,'rgba(2,8,20,0)');
+    bs.addColorStop(.62,'rgba(2,8,20,.22)');
+    bs.addColorStop(1,'rgba(2,8,20,.62)');
+    g.fillStyle=bs;g.fillRect(0,0,D,D);
+
+    /* reflet de verre allongé, en haut à gauche */
+    g.save();
+    g.translate(R*.60,R*.36);g.rotate(-.62);g.scale(1,.5);
+    const hi2=g.createRadialGradient(0,0,0,0,0,R*.52);
+    hi2.addColorStop(0,'rgba(255,255,255,.38)');
+    hi2.addColorStop(.6,'rgba(255,255,255,.12)');
+    hi2.addColorStop(1,'rgba(255,255,255,0)');
+    g.fillStyle=hi2;g.beginPath();g.arc(0,0,R*.52,0,Math.PI*2);g.fill();
+    g.restore();
+
+    g.restore();
+  }
+
+  function resize(){
+    W=c.width=innerWidth;H=c.height=innerHeight;
+    dpr=Math.min(devicePixelRatio||1,2);
+    R=Math.min(W,H*.8)*.43;cx=W/2;cy=H*.46;
+    if(!seeded){seeded=true;for(const f of F){f.x=cx+(Math.random()-.5)*R;f.y=cy+(Math.random()-.5)*R}}
+    buildBg();
+  }
+  resize();
+  addEventListener('resize',resize);
+
   const stir=p=>F.forEach(f=>{f.vx+=(Math.random()-.5)*p;f.vy-=Math.random()*p});
-  addEventListener('deviceorientation',e=>{if(e.gamma!=null)gx=Math.max(-1,Math.min(1,e.gamma/50))});
+  c.addEventListener('pointerdown',()=>stir(6));
+  c.addEventListener('pointermove',e=>{if(e.buttons||e.pointerType=='touch')stir(1.5)});
+
+  /* iPhone : autorisation mouvement/accéléromètre (à demander sur un geste) */
+  let asked=false;
+  addEventListener('pointerdown',function askOrient(){
+    if(asked)return;asked=true;removeEventListener('pointerdown',askOrient);
+    const DO=window.DeviceOrientationEvent;
+    const start=()=>addEventListener('deviceorientation',e=>{if(e.gamma!=null)gx=Math.max(-1,Math.min(1,e.gamma/50))});
+    if(DO&&typeof DO.requestPermission==='function'){
+      DO.requestPermission().then(r=>{if(r==='granted')start()}).catch(()=>{});
+    }else if(DO)start();
+  });
+
   addEventListener('devicemotion',e=>{
     const a=e.accelerationIncludingGravity;if(!a)return;
     const m=Math.hypot(a.x,a.y,a.z);
     if(Math.abs(m-last)>12){stir(9);navigator.vibrate&&navigator.vibrate(30)}last=m;
   });
-  c.addEventListener('pointerdown',()=>stir(6));
-  c.addEventListener('pointermove',e=>{if(e.buttons||e.pointerType=='touch')stir(1.5)});
-  (function loop(){
+
+  /* socle trapézoïdal : le bord supérieur est l'arc exact de la boule
+     (de ±K·R), les flancs s'évasent vers un pied plus large. */
+  function drawBase(t){
+    const a0=Math.acos(K), yT=cy+R*Math.sqrt(1-K*K);
+    const BW=R*WB, yB=cy+R*YB, rd=R*.10, lip=R*.045;
+    const pad=R*.06;
+
+    const path=()=>{
+      x.beginPath();
+      x.arc(cx,cy,R,Math.PI-a0,a0,true);       /* berceau : de gauche à droite, par le bas */
+      x.lineTo(cx+BW,yB-rd);
+      x.quadraticCurveTo(cx+BW,yB,cx+BW-rd,yB);
+      x.lineTo(cx-BW+rd,yB);
+      x.quadraticCurveTo(cx-BW,yB,cx-BW,yB-rd);
+      x.closePath();                           /* flanc gauche, puis retour au berceau */
+    };
+
+    x.save();
+    x.globalAlpha=.34;x.fillStyle='#000';
+    x.beginPath();x.ellipse(cx,yB+pad*.7,BW*1.02,R*.075,0,0,Math.PI*2);x.fill();
+    x.globalAlpha=1;
+
+    const g=x.createLinearGradient(0,yT,0,yB);
+    g.addColorStop(0,'#b07c44');g.addColorStop(.16,'#8a5c2c');
+    g.addColorStop(.62,'#5e3c22');g.addColorStop(1,'#2f1d0e');
+    path();x.fillStyle=g;x.fill();
+
+    x.save();path();x.clip();
+    /* liseré clair : souligne le berceau, donc la courbure de la boule */
+    x.strokeStyle='rgba(255,228,186,.34)';x.lineWidth=lip;
+    x.beginPath();x.arc(cx,cy,R,Math.PI-a0,a0,true);x.stroke();
+    /* assise : bande sombre au pied */
+    const bg2=x.createLinearGradient(0,yB-R*.12,0,yB);
+    bg2.addColorStop(0,'rgba(0,0,0,0)');bg2.addColorStop(1,'rgba(0,0,0,.36)');
+    x.fillStyle=bg2;x.fillRect(cx-BW,yB-R*.12,BW*2,R*.14);
+    /* reflet vertical sur le flanc gauche */
+    const sg=x.createLinearGradient(cx-BW,0,cx-BW*.35,0);
+    sg.addColorStop(0,'rgba(255,220,170,.16)');sg.addColorStop(1,'rgba(255,220,170,0)');
+    x.fillStyle=sg;x.fillRect(cx-BW,yT,R*.5,yB-yT);
+    x.restore();
+
+    const pulse=.70+.30*Math.sin(t/520);
+    if('letterSpacing'in x)x.letterSpacing='1.5px';
+    x.fillStyle='rgba(255,242,219,'+pulse.toFixed(3)+')';
+    x.font='600 '+Math.max(11,R*.095)+'px Georgia,serif';
+    x.textAlign='center';x.textBaseline='middle';
+    x.fillText('Secouez-moi',cx,yT+(yB-yT)*.70);
+    x.restore();
+  }
+
+  (function loop(t){
     x.clearRect(0,0,W,H);
-    x.fillStyle='#5a3a22';x.beginPath();x.roundRect(cx-R*.8,cy+R*.88,R*1.6,R*.3,14);x.fill();
-    const g=x.createRadialGradient(cx-R*.3,cy-R*.3,R*.1,cx,cy,R);
-    g.addColorStop(0,'#2d4a80');g.addColorStop(1,'#0b1630');
-    x.fillStyle=g;x.beginPath();x.arc(cx,cy,R,0,7);x.fill();
+
+    if(bg.width)x.drawImage(bg,cx-R,cy-R,R*2,R*2);
+
     x.fillStyle='#fff';
     for(const f of F){
       f.vx=f.vx*.97+gx*.06+(Math.random()-.5)*.04;f.vy=f.vy*.97+.05;
@@ -114,10 +297,16 @@ function globe(msg){
       if(d>l){f.x=cx+dx/d*l;f.y=cy+dy/d*l;f.vx*=.4;f.vy*=.4}
       x.globalAlpha=.6+f.r/7;x.beginPath();x.arc(f.x,f.y,f.r,0,7);x.fill();
     }
-    x.globalAlpha=1;x.strokeStyle='rgba(255,255,255,.35)';x.lineWidth=3;
+    x.globalAlpha=1;
+
+    /* contour du verre AVANT le socle : le bas de l'arc passe derrière la coupe */
+    x.strokeStyle='rgba(255,255,255,.35)';x.lineWidth=3;
     x.beginPath();x.arc(cx,cy,R,0,7);x.stroke();
+
+    drawBase(t);
+
     requestAnimationFrame(loop);
-  })();
+  })(0);
 }
 
 /* ---------- Boîte à musique (Jingle Bells) ---------- */
@@ -136,10 +325,12 @@ function play(){
   tm=setTimeout(()=>on&&play(),(t-ac.currentTime+.8)*1000);
 }
 $('#mu').onclick=()=>{
-  ac=ac||new AudioContext();on=!on;
+  ac=ac||new (window.AudioContext||window.webkitAudioContext)();
+  if(ac.state==='suspended')ac.resume();
+  on=!on;
   if(on)play();else clearTimeout(tm);
   $('#mu').textContent=on?'🔇 Couper':'🎵 Musique';
 };
 
-if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script></body></html>
